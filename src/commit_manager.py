@@ -50,7 +50,6 @@ class CommitManager:
             path = self.file_manager.create_daily_file(when, seq)
             rel = path.relative_to(self.git_manager.repo_path).as_posix()
             self.git_manager.repo.git.add("--force", "--", rel)
-            self.git_manager.repo.index.read()
 
             if is_first_commit:
                 message = "First commit - DailyPush setup"
@@ -60,11 +59,12 @@ class CommitManager:
 
             moment = when.astimezone(timezone.utc)
             date_str = moment.strftime("%Y-%m-%d %H:%M:%S +0000")
-            commit = self.git_manager.repo.index.commit(
-                message,
-                author_date=date_str,
-                commit_date=date_str,
-            )
+            with self.git_manager.repo.git.custom_environment(
+                GIT_AUTHOR_DATE=date_str,
+                GIT_COMMITTER_DATE=date_str,
+            ):
+                self.git_manager.repo.git.commit("-m", message)
+            commit = self.git_manager.repo.head.commit
             logger.info(f"Commit completed: {commit.hexsha[:8]} - {message}")
             return True
 
