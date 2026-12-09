@@ -4,7 +4,7 @@ CommitManager - Manages commits for DailyPush
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from file_manager import FileManager
 
@@ -43,59 +43,34 @@ class CommitManager:
         import random
         return random.choice(activities)
     
-    def make_commit(self, force: bool = False) -> bool:
-        """
-        Make daily commit - ALWAYS creates a commit to keep statistics active
-        
-        Args:
-            force: If True, force commit even without changes
-            
-        Returns:
-            True if commit was successful, False otherwise
-        """
+    def make_commit(self, when: datetime, seq: int) -> bool:
+        """Create one commit dated on `when` (UTC). seq keeps the file unique."""
         try:
-            # Check if it's the first commit
             is_first_commit = self.git_manager.is_first_commit()
-            
-            # ALWAYS create a file for commit (even without changes)
-            logger.info("Creating file for daily commit...")
-            self.file_manager.create_daily_file(self.git_manager.repo)
-            
-            # Add all files except logs
-            self.git_manager.repo.index.add('*')
-            
-            # Remove log files from staging area
-            self._remove_log_files_from_staging()
-            
-            # Create commit message
+            path = self.file_manager.create_daily_file(when, seq)
+            rel = path.relative_to(self.git_manager.repo_path).as_posix()
+            self.git_manager.repo.git.add("--force", "--", rel)
+            self.git_manager.repo.index.read()
+
             if is_first_commit:
                 message = "First commit - DailyPush setup"
                 logger.info("Creating first commit...")
             else:
                 message = self.get_random_activity_message()
-            
-            # Make the commit
-            commit = self.git_manager.repo.index.commit(message)
+
+            moment = when.astimezone(timezone.utc)
+            date_str = moment.strftime("%Y-%m-%d %H:%M:%S +0000")
+            commit = self.git_manager.repo.index.commit(
+                message,
+                author_date=date_str,
+                commit_date=date_str,
+            )
             logger.info(f"Commit completed: {commit.hexsha[:8]} - {message}")
-            
             return True
-            
+
         except Exception as e:
             logger.error(f"Error making commit: {e}")
             return False
-    
-    def _remove_log_files_from_staging(self):
-        """Remove log files from staging area"""
-        try:
-            # List all files in staging area
-            staged_files = [item.a_path for item in self.git_manager.repo.index.diff('HEAD')]
-            # Remove logs
-            for file_path in staged_files:
-                if file_path.endswith('.log'):
-                    self.git_manager.repo.index.remove([file_path])
-                    logger.info(f"Log file removed from commit: {file_path}")
-        except Exception as e:
-            logger.debug(f"Error removing logs: {e}")
     
     def should_push_to_github(self) -> tuple[bool, int, int]:
         """

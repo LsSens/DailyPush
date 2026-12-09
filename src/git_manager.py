@@ -5,6 +5,7 @@ GitManager - Manages Git operations for DailyPush
 
 import os
 import logging
+from datetime import timezone
 from pathlib import Path
 
 import git
@@ -68,6 +69,18 @@ class GitManager:
             logger.error(f"Error pushing to remote: {e}")
             return False
     
+    def count_by_author_day(self):
+        """Map each UTC author-date to how many commits landed that day."""
+        counts = {}
+        for commit in self.repo.iter_commits():
+            authored = commit.authored_datetime
+            if authored.tzinfo is None:
+                day = authored.date()
+            else:
+                day = authored.astimezone(timezone.utc).date()
+            counts[day] = counts.get(day, 0) + 1
+        return counts
+
     def get_total_commits(self) -> int:
         """Return total commits in repository"""
         return len(list(self.repo.iter_commits()))

@@ -3,18 +3,14 @@
 DailyPush - Main class for managing automated commits
 """
 
-import os
-import random
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
-
-import git
 
 from git_manager import GitManager
 from commit_manager import CommitManager
 from file_manager import FileManager
+from sens_pattern import commits_needed, target_for
 
 logger = logging.getLogger(__name__)
 
@@ -46,40 +42,45 @@ class DailyPush:
             raise
     
     def daily_routine(self):
-        """Complete daily routine: multiple commits + push"""
+        """Paint today's square (and any missed days) then push."""
         logger.info("Starting daily routine...")
-        
-        # Define how many commits to make (configurable via .env)
-        commits_min = int(os.getenv('COMMITS_MIN', 25))
-        commits_max = int(os.getenv('COMMITS_MAX', 30))
-        commits_to_make = random.randint(commits_min, commits_max)
-        logger.info(f"🎯 Making {commits_to_make} commits before push...")
-        
-        # Make multiple commits
-        for i in range(commits_to_make):
-            logger.info(f"📝 Commit {i+1}/{commits_to_make}...")
-            
-            if self.commit_manager.make_commit():
-                logger.info(f"✅ Commit {i+1} completed successfully!")
-            else:
-                logger.error(f"❌ Failed on commit {i+1}")
-                return False
-        
-        # After all commits, do the push
-        total_commits = len(list(self.git_manager.repo.iter_commits()))
-        logger.info(f"🎉 All {commits_to_make} commits completed!")
-        logger.info(f"📤 Pushing {total_commits} commits to GitHub...")
-        
+        today = datetime.now(timezone.utc).date()
+        counts = self.git_manager.count_by_author_day()
+        plan = commits_needed(counts, today)
+
+        if not plan:
+            target = target_for(today)
+            logger.info(
+                "Targets already met through %s (today wants %s).",
+                today.isoformat(),
+                target,
+            )
+            return True
+
+        made = 0
+        for day, amount in plan:
+            logger.info("Painting %s with %s commit(s)...", day.isoformat(), amount)
+            already = counts.get(day, 0)
+            for offset in range(amount):
+                seq = already + offset + 1
+                when = datetime(
+                    day.year, day.month, day.day, 12, 0, min(seq, 59), tzinfo=timezone.utc
+                )
+                if not self.commit_manager.make_commit(when, seq):
+                    logger.error("Failed while painting %s", day.isoformat())
+                    self._push()
+                    return False
+                made += 1
+
+        logger.info("Created %s commit(s).", made)
+        self._push()
+        return True
+
+    def _push(self):
         try:
             if self.git_manager.push_to_remote():
-                logger.info("🎉 Daily routine completed successfully!")
-                logger.info(f"✅ {total_commits} commits sent to GitHub!")
-                logger.info("📊 Your GitHub statistics are updated!")
+                logger.info("Push completed.")
             else:
-                logger.warning("⚠️ All commits completed, but push failed")
-                logger.info("💡 Run again to retry push")
+                logger.warning("Push failed")
         except Exception as e:
-            logger.warning(f"⚠️ All commits completed, but push failed: {e}")
-            logger.info("💡 Run again to retry push")
-        
-        return True
+            logger.warning(f"Push failed: {e}")
